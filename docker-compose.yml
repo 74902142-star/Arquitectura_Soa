@@ -1,0 +1,95 @@
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: crm
+      POSTGRES_PASSWORD: crm_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-dbs.sh:/docker-entrypoint-initdb.d/init-dbs.sh
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crm"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  customers:
+    build: ./services/customers
+    ports:
+      - "8001:8000"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://crm:crm_pass@postgres:5432/crm_customers
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  products:
+    build: ./services/products
+    ports:
+      - "8002:8000"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://crm:crm_pass@postgres:5432/crm_products
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  orders:
+    build: ./services/orders
+    ports:
+      - "8003:8000"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://crm:crm_pass@postgres:5432/crm_orders
+      PRODUCTS_SERVICE: http://products:8000
+      NOTIFICATIONS_SERVICE: http://notifications:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      products:
+        condition: service_started
+    restart: unless-stopped
+
+  notifications:
+    build: ./services/notifications
+    ports:
+      - "8004:8000"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://crm:crm_pass@postgres:5432/crm_notifications
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  gateway:
+    build: ./services/gateway
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-crm-soa-secret-key-2024}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      JWT_ACCESS_TOKEN_EXPIRE_HOURS: ${JWT_ACCESS_TOKEN_EXPIRE_HOURS:-24}
+      CUSTOMERS_SERVICE: http://customers:8000
+      PRODUCTS_SERVICE: http://products:8000
+      ORDERS_SERVICE: http://orders:8000
+      NOTIFICATIONS_SERVICE: http://notifications:8000
+    depends_on:
+      customers:
+        condition: service_started
+      products:
+        condition: service_started
+      orders:
+        condition: service_started
+      notifications:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  pgdata:
